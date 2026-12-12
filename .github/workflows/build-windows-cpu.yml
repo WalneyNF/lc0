@@ -2,17 +2,6 @@ name: Build LC0 Windows CPU
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "release/0.32"
-    paths:
-      - ".github/workflows/build-windows-cpu.yml"
-      - "meson.build"
-      - "meson_options.txt"
-      - "src/**"
-      - "proto/**"
-      - "libs/**"
-      - "subprojects/**"
 
 permissions:
   contents: read
@@ -63,15 +52,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar OpenBLAS pelo vcpkg." }
 
           $openblasRoot = Join-Path $installRoot "x64-windows"
-          if (!(Test-Path (Join-Path $openblasRoot "include"))) {
-            throw "Diretório de includes do OpenBLAS não foi encontrado."
+          $header = Get-ChildItem -Path $openblasRoot -Filter "openblas_config.h" -File -Recurse | Select-Object -First 1
+          if (!$header) {
+            Get-ChildItem -Path $openblasRoot -Recurse -File | Select-Object -First 80 -ExpandProperty FullName
+            throw "O pacote vcpkg não contém openblas_config.h."
           }
+
+          $openblasInclude = $header.Directory.FullName
+          $openblasLib = Join-Path $openblasRoot "lib"
+          if (!(Test-Path $openblasLib)) {
+            throw "Diretório de bibliotecas OpenBLAS não encontrado: $openblasLib"
+          }
+
           "OPENBLAS_ROOT=$openblasRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OPENBLAS_INCLUDE=$openblasInclude" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "OpenBLAS headers: $openblasInclude"
 
       - name: Configure LC0 (CPU only)
         shell: pwsh
         run: |
-          meson setup build --backend=ninja --buildtype=release -Dgtest=false -Dnative_arch=false -Dblas=true -Dopenblas=true -Dopenblas_include="$env:OPENBLAS_ROOT\include" -Dopenblas_libdirs="$env:OPENBLAS_ROOT\lib" -Daccelerate=false -Donnx=false -Dplain_cuda=false -Dcudnn=false -Dopencl=false -Ddx=false -Dtensorflow=false -Dsycl=off -Dxla=false -Dispc=false
+          meson setup build --backend=ninja --buildtype=release -Dgtest=false -Dnative_arch=false -Dblas=true -Dopenblas=true "-Dopenblas_include=$env:OPENBLAS_INCLUDE" "-Dopenblas_libdirs=$env:OPENBLAS_ROOT\lib" -Daccelerate=false -Donnx=false -Dplain_cuda=false -Dcudnn=false -Dopencl=false -Ddx=false -Dtensorflow=false -Dsycl=off -Dxla=false -Dispc=false
           if ($LASTEXITCODE -ne 0) { throw "Falha na configuração Meson." }
 
       - name: Compile LC0
@@ -83,10 +83,7 @@ jobs:
       - name: Bundle OpenBLAS runtime and smoke test
         shell: pwsh
         run: |
-          $dlls = Get-ChildItem "$env:OPENBLAS_ROOT\bin" -Filter "*openblas*.dll" -ErrorAction SilentlyContinue
-          if (!$dlls) {
-            $dlls = Get-ChildItem "$env:OPENBLAS_ROOT\bin" -Filter "*.dll" -ErrorAction SilentlyContinue
-          }
+          $dlls = Get-ChildItem "$env:OPENBLAS_ROOT\bin" -Filter "*.dll" -File -ErrorAction SilentlyContinue
           foreach ($dll in $dlls) {
             Copy-Item $dll.FullName "build" -Force
           }
