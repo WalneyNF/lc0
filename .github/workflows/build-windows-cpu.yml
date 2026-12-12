@@ -48,7 +48,7 @@ jobs:
           meson --version
           ninja --version
 
-      - name: Install OpenBLAS with vcpkg
+      - name: Install static OpenBLAS with vcpkg
         shell: pwsh
         run: |
           $vcpkgCommand = Get-Command vcpkg.exe -ErrorAction SilentlyContinue
@@ -62,13 +62,13 @@ jobs:
 
           # Keep vcpkg outside the source tree: Meson rejects absolute include paths inside it.
           $installRoot = Join-Path $env:RUNNER_TEMP "vcpkg_installed"
-          & $vcpkgExe install "openblas:x64-windows" "--x-install-root=$installRoot"
+          & $vcpkgExe install "openblas:x64-windows-static" "--x-install-root=$installRoot"
           if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar OpenBLAS pelo vcpkg." }
 
           $vcpkgInstallRoot = Split-Path $vcpkgExe -Parent
           "VCPKG_INSTALLER_ROOT=$vcpkgInstallRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-          $openblasRoot = Join-Path $installRoot "x64-windows"
+          $openblasRoot = Join-Path $installRoot "x64-windows-static"
           $header = Get-ChildItem -Path $openblasRoot -Filter "openblas_config.h" -File -Recurse | Select-Object -First 1
           if (!$header) {
             Get-ChildItem -Path $openblasRoot -Recurse -File | Select-Object -First 80 -ExpandProperty FullName
@@ -107,8 +107,9 @@ jobs:
             throw "O executável build\lc0.exe não foi gerado."
           }
 
-          # Resolve recursivamente as dependências PE; copiar apenas openblas.dll
-          # não inclui necessariamente o runtime MinGW usado pelo pacote.
+          # O triplet x64-windows-static evita depender de openblas.dll e de runtimes
+          # transitivos MinGW no pacote final. Mantemos a verificação PE para as DLLs
+          # que eventualmente ainda forem necessárias.
           $searchRoots = @(
             $env:OPENBLAS_ROOT,
             (Join-Path $env:VCPKG_INSTALLER_ROOT "downloads\tools\msys2")
