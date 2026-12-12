@@ -65,6 +65,9 @@ jobs:
           & $vcpkgExe install "openblas:x64-windows" "--x-install-root=$installRoot"
           if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar OpenBLAS pelo vcpkg." }
 
+          $vcpkgInstallRoot = Split-Path $vcpkgExe -Parent
+          "VCPKG_INSTALLER_ROOT=$vcpkgInstallRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
           $openblasRoot = Join-Path $installRoot "x64-windows"
           $header = Get-ChildItem -Path $openblasRoot -Filter "openblas_config.h" -File -Recurse | Select-Object -First 1
           if (!$header) {
@@ -94,46 +97,116 @@ jobs:
           meson compile -C build
           if ($LASTEXITCODE -ne 0) { throw "Falha na compilação do LC0." }
 
-      - name: Bundle OpenBLAS runtime and smoke test
+      - name: Bundle runtime dependencies and test UCI
         shell: pwsh
         run: |
-          $dllDirectory = Join-Path $env:OPENBLAS_ROOT "bin"
-          $dlls = @()
-          if (Test-Path $dllDirectory) {
-            $dlls = @(Get-ChildItem $dllDirectory -Filter "*.dll" -File -ErrorAction SilentlyContinue)
-          }
-
-          foreach ($dll in $dlls) {
-            Copy-Item $dll.FullName "build" -Force
-          }
-
-          Write-Host "OpenBLAS runtime DLLs copied: $($dlls.Count)"
-          Get-ChildItem "build" -Filter "*.dll" -File | Select-Object Name, Length | Format-Table -AutoSize
-
-          $exe = Join-Path (Get-Location) "build\lc0.exe"
+          $ErrorActionPreference = "Stop"
+          $buildDir = Join-Path (Get-Location) "build"
+          $exe = Join-Path $buildDir "lc0.exe"
           if (!(Test-Path $exe)) {
             throw "O executável build\lc0.exe não foi gerado."
           }
 
-          # Valida o conteúdo da ajuda, pois o código de saída de --help pode variar.
+          # Resolve recursivamente as dependências PE; copiar apenas openblas.dll
+          # não inclui necessariamente o runtime MinGW usado pelo pacote.
+          $searchRoots = @(
+            $env:OPENBLAS_ROOT,
+            (Join-Path $env:VCPKG_INSTALLER_ROOT "downloads\tools\msys2")
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          $dllCache = @{}
+          foreach ($root in $searchRoots) {
+            Write-Host "Indexando DLLs em: $root"
+            Get-ChildItem -Path $root -Filter "*.dll" -File -Recurse -ErrorAction SilentlyContinue |
+              ForEach-Object {
+                $key = $_.Name.ToLowerInvariant()
+                if (!$dllCache.ContainsKey($key)) { $dllCache[$key] = $_.FullName }
+              }
+          }
+
+          foreach ($entry in ($env:PATH -split ';')) {
+            if ($entry -and (Test-Path $entry)) {
+              Get-ChildItem -Path $entry -Filter "*.dll" -File -ErrorAction SilentlyContinue |
+                ForEach-Object {
+                  $key = $_.Name.ToLowerInvariant()
+                  if (!$dllCache.ContainsKey($key)) { $dllCache[$key] = $_.FullName }
+                }
+            }
+          }
+
+          $queue = [System.Collections.Generic.Queue[string]]::new()
+          $queue.Enqueue($exe)
+          $scanned = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $missing = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+          while ($queue.Count -gt 0) {
+            $binary = $queue.Dequeue()
+            if (!$scanned.Add($binary)) { continue }
+
+            Write-Host "Verificando imports PE: $binary"
+            $dump = & dumpbin.exe /DEPENDENTS $binary 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              throw "dumpbin não conseguiu inspecionar dependências de $binary"
+            }
+
+            $imports = @(
+              $dump | ForEach-Object {
+                if ("$_" -match '^\s+([A-Za-z0-9_.+-]+\.dll)\s*$') { $Matches[1] }
+              } | Sort-Object -Unique
+            )
+
+            foreach ($name in $imports) {
+              if ($name -match '^(api-ms-win-|ext-ms-win-)') { continue }
+              if (Test-Path (Join-Path "$env:WINDIR\System32" $name)) { continue }
+              if (Test-Path (Join-Path $buildDir $name)) {
+                $candidate = Join-Path $buildDir $name
+                if (!$scanned.Contains($candidate)) { $queue.Enqueue($candidate) }
+                continue
+              }
+
+              $key = $name.ToLowerInvariant()
+              if ($dllCache.ContainsKey($key)) {
+                $source = $dllCache[$key]
+                $destination = Join-Path $buildDir $name
+                Copy-Item $source $destination -Force
+                Write-Host "Incluída dependência: $name <- $source"
+                $queue.Enqueue($destination)
+              } else {
+                [void]$missing.Add($name)
+              }
+            }
+          }
+
+          if ($missing.Count -gt 0) {
+            Write-Host "DLLs não resolvidas:"
+            $missing | Sort-Object | ForEach-Object { Write-Host "  $_" }
+            throw "Pacote incompleto: existem dependências PE não resolvidas."
+          }
+
+          Write-Host "Runtime final:"
+          Get-ChildItem $buildDir -Filter "*.dll" -File |
+            Select-Object Name, Length | Format-Table -AutoSize
+
           $helpOutput = & $exe --help 2>&1
           $helpExitCode = $LASTEXITCODE
           $helpText = ($helpOutput | Out-String)
-          $helpText | Tee-Object -FilePath "build\smoke-help.log"
-
+          $helpText | Tee-Object -FilePath (Join-Path $buildDir "smoke-help.log")
           Write-Host "lc0 --help exit code: $helpExitCode"
-          if ([string]::IsNullOrWhiteSpace($helpText)) {
-            throw "lc0.exe não produziu saída ao executar --help. Verifique dependências DLL e inicialização."
+          if ([string]::IsNullOrWhiteSpace($helpText) -or
+              $helpText -notmatch "(?i)(usage:|options:|leela chess zero|--weights|--backend)") {
+            throw "O executável não passou no teste de ajuda. Exit code: $helpExitCode"
           }
 
-          if ($helpText -notmatch "(?i)(usage:|options:|leela chess zero|--weights|--backend)") {
-            throw "lc0.exe iniciou, mas a saída de --help não contém a ajuda esperada. Consulte build/smoke-help.log."
+          $uciInput = "uci" + [Environment]::NewLine + "quit" + [Environment]::NewLine
+          $uciOutput = $uciInput | & $exe 2>&1
+          $uciExitCode = $LASTEXITCODE
+          $uciText = ($uciOutput | Out-String)
+          $uciText | Tee-Object -FilePath (Join-Path $buildDir "smoke-uci.log")
+          if ($uciText -notmatch "(?m)^uciok\s*$" -or
+              $uciText -notmatch "(?im)^id name .+") {
+            throw "O executável não completou o handshake UCI. Exit code: $uciExitCode"
           }
-
-          if ($helpExitCode -ne 0) {
-            Write-Warning "A ajuda foi exibida, mas --help retornou código $helpExitCode. Não será tratado como falha de compilação."
-          }
-
+          Write-Host "Smoke tests --help e UCI concluídos."
       - name: Upload LC0 Windows CPU artifact
         uses: actions/upload-artifact@v4
         with:
