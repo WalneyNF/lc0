@@ -1,0 +1,110 @@
+name: Build LC0 Windows CPU
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch ou tag do LC0 a compilar"
+        required: true
+        default: "release/0.32"
+        type: string
+  push:
+    branches:
+      - master
+    paths:
+      - ".github/workflows/build-windows-cpu.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lc0-windows-cpu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows x64 (CPU / OpenBLAS)
+    runs-on: windows-2022
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout LC0 and submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Configure MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Meson and Ninja
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade meson ninja
+          meson --version
+          ninja --version
+
+      - name: Install OpenBLAS with vcpkg
+        shell: pwsh
+        run: |
+          $vcpkgCommand = Get-Command vcpkg.exe -ErrorAction SilentlyContinue
+          if ($vcpkgCommand) {
+            $vcpkgExe = $vcpkgCommand.Source
+          } elseif (Test-Path "C:\vcpkg\vcpkg.exe") {
+            $vcpkgExe = "C:\vcpkg\vcpkg.exe"
+          } else {
+            throw "vcpkg.exe não foi encontrado no runner Windows."
+          }
+
+          $installRoot = Join-Path $env:GITHUB_WORKSPACE "vcpkg_installed"
+          & $vcpkgExe install "openblas:x64-windows" "--x-install-root=$installRoot"
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar OpenBLAS pelo vcpkg." }
+
+          $openblasRoot = Join-Path $installRoot "x64-windows"
+          if (!(Test-Path (Join-Path $openblasRoot "include"))) {
+            throw "Diretório de includes do OpenBLAS não foi encontrado."
+          }
+          "OPENBLAS_ROOT=$openblasRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Configure LC0 (CPU only)
+        shell: pwsh
+        run: |
+          meson setup build --backend=ninja --buildtype=release -Dgtest=false -Dnative_arch=false -Dblas=true -Dopenblas=true -Dopenblas_include="$env:OPENBLAS_ROOT\include" -Dopenblas_libdirs="$env:OPENBLAS_ROOT\lib" -Daccelerate=false -Donnx=false -Dplain_cuda=false -Dcudnn=false -Dopencl=false -Ddx=false -Dtensorflow=false -Dsycl=off -Dxla=false -Dispc=false
+          if ($LASTEXITCODE -ne 0) { throw "Falha na configuração Meson." }
+
+      - name: Compile LC0
+        shell: pwsh
+        run: |
+          meson compile -C build
+          if ($LASTEXITCODE -ne 0) { throw "Falha na compilação do LC0." }
+
+      - name: Bundle OpenBLAS runtime and smoke test
+        shell: pwsh
+        run: |
+          $dlls = Get-ChildItem "$env:OPENBLAS_ROOT\bin" -Filter "*openblas*.dll" -ErrorAction SilentlyContinue
+          if (!$dlls) {
+            $dlls = Get-ChildItem "$env:OPENBLAS_ROOT\bin" -Filter "*.dll" -ErrorAction SilentlyContinue
+          }
+          foreach ($dll in $dlls) {
+            Copy-Item $dll.FullName "build" -Force
+          }
+
+          if (!(Test-Path "build\lc0.exe")) {
+            throw "O executável build\lc0.exe não foi gerado."
+          }
+
+          & "build\lc0.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "O teste básico do executável falhou." }
+
+      - name: Upload LC0 Windows CPU artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lc0-windows-x64-cpu-openblas
+          path: |
+            build/lc0.exe
+            build/*.dll
+          if-no-files-found: error
+          retention-days: 30
