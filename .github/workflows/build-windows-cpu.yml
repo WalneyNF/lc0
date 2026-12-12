@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Windows x64 (CPU / OpenBLAS)
+    name: Build Windows x64 (CPU / static OpenBLAS)
     runs-on: windows-2022
     timeout-minutes: 90
 
@@ -48,10 +48,41 @@ jobs:
           meson --version
           ninja --version
 
+      - name: Install static OpenBLAS with vcpkg
+        shell: pwsh
+        run: |
+          $vcpkgCommand = Get-Command vcpkg.exe -ErrorAction SilentlyContinue
+          if ($vcpkgCommand) {
+            $vcpkgExe = $vcpkgCommand.Source
+          } elseif (Test-Path "C:\vcpkg\vcpkg.exe") {
+            $vcpkgExe = "C:\vcpkg\vcpkg.exe"
+          } else {
+            throw "vcpkg.exe não foi encontrado no runner Windows."
+          }
+
+          $installRoot = Join-Path $env:RUNNER_TEMP "vcpkg_installed"
+          & $vcpkgExe install "openblas:x64-windows-static" "--x-install-root=$installRoot"
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar OpenBLAS pelo vcpkg." }
+
+          $vcpkgInstallRoot = Split-Path $vcpkgExe -Parent
+          "VCPKG_INSTALLER_ROOT=$vcpkgInstallRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $openblasRoot = Join-Path $installRoot "x64-windows-static"
+          $header = Get-ChildItem -Path $openblasRoot -Filter "openblas_config.h" -File -Recurse | Select-Object -First 1
+          if (!$header) { throw "O pacote vcpkg não contém openblas_config.h." }
+
+          $openblasInclude = $header.Directory.FullName
+          $openblasLib = Join-Path $openblasRoot "lib"
+          if (!(Test-Path $openblasLib)) { throw "Diretório de bibliotecas OpenBLAS não encontrado: $openblasLib" }
+
+          "OPENBLAS_ROOT=$openblasRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OPENBLAS_INCLUDE=$openblasInclude" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "OpenBLAS headers: $openblasInclude"
+
       - name: Configure LC0 (CPU only)
         shell: pwsh
         run: |
-          meson setup build --backend=ninja --buildtype=release -Dgtest=false -Dnative_arch=false -Dblas=false -Dopenblas=false -Daccelerate=false -Donnx=false -Dplain_cuda=false -Dcudnn=false -Dopencl=false -Ddx=false -Dtensorflow=false -Dsycl=off -Dxla=false -Dispc=false
+          meson setup build --backend=ninja --buildtype=release -Dgtest=false -Dnative_arch=false -Dblas=true -Dopenblas=true "-Dopenblas_include=$env:OPENBLAS_INCLUDE" "-Dopenblas_libdirs=$env:OPENBLAS_ROOT\lib" -Daccelerate=false -Donnx=false -Dplain_cuda=false -Dcudnn=false -Dopencl=false -Ddx=false -Dtensorflow=false -Dsycl=off -Dxla=false -Dispc=false
           if ($LASTEXITCODE -ne 0) { throw "Falha na configuração Meson." }
 
       - name: Compile LC0
@@ -70,9 +101,9 @@ jobs:
             throw "O executável build\lc0.exe não foi gerado."
           }
 
-          # Build CPU-only without optional BLAS. This removes the unresolved z.dll
-          # introduced by the OpenBLAS dependency chain in the previous attempts.
-          $searchRoots = @()
+          # OpenBLAS is statically linked. Meson builds its zlib runtime under build\\subprojects;
+          # index the complete build tree so z.dll is copied beside lc0.exe.
+          $searchRoots = @($buildDir)
 
           $dllCache = @{}
           foreach ($root in $searchRoots) {
