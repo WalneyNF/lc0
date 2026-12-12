@@ -59,7 +59,8 @@ jobs:
             throw "vcpkg.exe não foi encontrado no runner Windows."
           }
 
-          $installRoot = Join-Path $env:GITHUB_WORKSPACE "vcpkg_installed"
+          # Keep vcpkg outside the source tree: Meson rejects absolute include paths inside it.
+          $installRoot = Join-Path $env:RUNNER_TEMP "vcpkg_installed"
           & $vcpkgExe install "openblas:x64-windows" "--x-install-root=$installRoot"
           if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar OpenBLAS pelo vcpkg." }
 
