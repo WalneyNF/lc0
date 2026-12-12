@@ -1,229 +1,274 @@
-[![CircleCI](https://circleci.com/gh/LeelaChessZero/lc0.svg?style=shield)](https://circleci.com/gh/LeelaChessZero/lc0)
-[![AppVeyor](https://ci.appveyor.com/api/projects/status/3245b83otdee7oj7?svg=true)](https://ci.appveyor.com/project/leelachesszero/lc0)
+# WMK LC0 — Motor de Xadrez com Rede Neural
 
-# Lc0
+[![Projeto LCZero](https://img.shields.io/badge/LCZero-Leela%20Chess%20Zero-6b55c9)](https://lczero.org/)
+[![Protocolo](https://img.shields.io/badge/Protocolo-UCI-287a52)](https://www.shredderchess.com/chess-info/features/uci-universal-chess-interface.html)
+[![Plataforma](https://img.shields.io/badge/Plataforma-Windows%20%7C%20Linux%20%7C%20macOS-3976a8)](#compila%C3%A7%C3%A3o)
 
-Lc0 is a UCI-compliant chess engine designed to play chess via neural network, specifically those of the [LeelaChessZero project](https://lczero.org).
+> Fork de desenvolvimento do **Leela Chess Zero (LC0)** mantido por Walney Moreira Klein. O objetivo é estudar, compilar, testar e integrar o motor LC0 ao ecossistema WMK Chess.
+>
+> **Este repositório é exclusivamente o projeto do MOTOR.** O treinamento e a preparação de redes Maia são mantidos em outro fork: [WalneyNF/maia-chess](https://github.com/WalneyNF/maia-chess).
 
-## Downloading source
+---
 
-Lc0 can be acquired either via a git clone or an archive download from GitHub.
+## 1. Dois projetos separados, com responsabilidades diferentes
 
-For essentially all purposes, including selfplay game generation and match play, we highly recommend using the latest `release/version` branch (for example `release/0.32`), which is equivalent to using the latest version tag.
+O ecossistema de xadrez WMK mantém dois repositórios independentes. Eles se complementam, mas não são o mesmo programa e não devem ser confundidos.
 
-Versioning follows the Semantic Versioning guidelines, with major, minor and patch sections. The training server enforces game quality using the versions output by the client and engine.
+| Repositório | Responsabilidade | Resultado principal |
+|---|---|---|
+| **[WalneyNF/lc0](https://github.com/WalneyNF/lc0)** — este repositório | Código C++ do motor, backends de inferência, busca, protocolo UCI e compilação do executável. | `lc0.exe` / `lc0` |
+| **[WalneyNF/maia-chess](https://github.com/WalneyNF/maia-chess)** | Preparação de partidas, datasets, experimentos e treinamento das redes Maia. | Pesos/modelos de rede, conforme o pipeline e o formato suportado. |
 
-Download using git:
+### Como os dois projetos trabalham juntos
 
-```shell
-git clone -b release/0.32 https://github.com/LeelaChessZero/lc0.git
+```text
+             REPOSITÓRIO DE TREINAMENTO
+             WalneyNF/maia-chess
+                       |
+          PGNs -> preparação dos dados
+                       |
+              treinamento da rede
+                       |
+                pesos da rede
+                       |
+                       v
+                 REDE COMPATÍVEL
+                  com o LC0
+                       |
+                       v
+              REPOSITÓRIO DO MOTOR
+                 WalneyNF/lc0
+                       |
+             lc0.exe + arquivo de pesos
+                       |
+                       v
+              Interface UCI de xadrez
+             Arena 3.5 / WMK Chess Studio
 ```
 
-If you have cloned already an old version, fetch, view and checkout a new branch:
-```shell
-git fetch --all
-git branch --all
-git checkout -t remotes/origin/release/0.32
+O fork `maia-chess` não compila o executável LC0. O fork `lc0` não é o ambiente de treinamento Maia. O motor carrega pesos compatíveis em tempo de execução; gerar esses pesos é uma etapa separada, realizada no projeto de treinamento ou obtida de uma distribuição de modelos.
+
+**Importante:** nem todo checkpoint produzido por um treinamento é automaticamente compatível com LC0. É necessário validar arquitetura, formato, versão e ferramentas de conversão/exportação exigidas pelo modelo.
+
+---
+
+## 2. O que é o LC0?
+
+Leela Chess Zero (LC0) é um motor de xadrez que utiliza redes neurais para avaliar posições e orientar sua busca. Ele implementa o protocolo **UCI (Universal Chess Interface)**, permitindo sua utilização em interfaces gráficas e ferramentas de análise.
+
+O LC0 é composto, em linhas gerais, por:
+
+- **Motor e busca:** gerencia posições, árvore de busca e seleção de jogadas.
+- **Rede neural:** fornece avaliação e política de jogadas.
+- **Backend:** executa a inferência na CPU ou em hardware compatível.
+- **Interface UCI:** permite comunicação com Arena, Nibbler e outras GUIs.
+- **Arquivo de pesos:** contém os parâmetros da rede carregada pelo motor.
+
+O executável e os pesos são componentes distintos. Compilar o motor não cria nem treina uma rede neural.
+
+Projeto original: [LeelaChessZero/lc0](https://github.com/LeelaChessZero/lc0).
+
+---
+
+## 3. Objetivos deste fork WMK
+
+Este fork é uma área independente para:
+
+1. Manter uma versão compilável do motor LC0.
+2. Investigar e corrigir o processo de build no Windows.
+3. Produzir builds de CPU sem exigir CUDA.
+4. Avaliar backends e alternativas de execução conforme o hardware disponível.
+5. Testar redes Maia e outras redes compatíveis.
+6. Validar o funcionamento por UCI em Arena 3.5 e no futuro WMK Chess Studio.
+7. Documentar alterações em relação ao projeto original.
+
+As modificações deste fork devem permanecer identificáveis e não devem ser confundidas com alterações feitas no repositório de treinamento Maia.
+
+## 4. Compilação
+
+O LC0 utiliza o sistema de build Meson/Ninja e requer um compilador C++ compatível com C++20, Python e as bibliotecas necessárias ao backend escolhido.
+
+### 4.1. Windows — build de CPU
+
+O objetivo inicial deste fork é oferecer uma compilação para Windows que funcione em **CPU**, sem exigir CUDA ou cuDNN.
+
+A configuração de CPU pode utilizar uma biblioteca BLAS, como OpenBLAS. O desempenho depende do processador, da biblioteca instalada, da rede carregada e das opções de compilação.
+
+Requisitos gerais:
+
+- Windows 10/11 de 64 bits.
+- Visual Studio 2019 16.11 ou superior, com ferramentas C++.
+- Python 3.
+- Meson.
+- Ninja.
+- Git.
+- OpenBLAS ou outra implementação BLAS compatível, conforme a configuração.
+
+Este fork mantém um workflow de GitHub Actions para automatizar a tentativa de build Windows/CPU. Consulte a aba **Actions** para acompanhar cada execução e verificar se o artefato foi produzido.
+
+**Atenção:** um workflow iniciado ou concluído sem erro não significa, por si só, que o executável foi validado. Depois do build, ainda é necessário testar o binário, o backend, o carregamento dos pesos e o protocolo UCI.
+
+### 4.2. Compilação local
+
+O processo geral do projeto LC0 utiliza Meson e Ninja. A configuração exata depende do backend e das bibliotecas disponíveis.
+
+Em ambientes nos quais o script de build do projeto esteja configurado:
+
+```powershell
+python -m pip install --upgrade meson ninja
 ```
 
-If you prefer to download an archive:
- * Download the [.zip](https://api.github.com/repos/LeelaChessZero/lc0/zipball/release/0.32) file ([.tar.gz](https://api.github.com/repos/LeelaChessZero/lc0/tarball/release/0.32) archive is also available)
- * Extract
+Depois, configure e compile usando as opções correspondentes à versão e ao backend desejados. Consulte também:
 
-Having successfully acquired Lc0 via either of these methods, proceed to the build section below and follow the instructions for your OS.
+- [Instruções de compilação para Windows](windows-build.md)
+- [Documentação oficial do LC0](https://lczero.org/dev/)
 
+Não copie comandos de CUDA para uma compilação CPU. CUDA, cuDNN, OpenBLAS, DNNL e ONNX Runtime são caminhos de backend distintos.
 
-## Building and running Lc0
+### 4.3. Outros backends
 
-Building should be easier now than it was in the past. Please report any problems you have.
+O código original do LC0 oferece suporte a diferentes caminhos de execução, conforme plataforma, dependências e versão:
 
-Building lc0 requires the Meson build system and at least one backend library for evaluating the neural network, as well as a few libraries. If your system already has these libraries installed, they will be used; otherwise Meson will generate its own copy (a "subproject"), which in turn requires that git is installed (yes, separately from cloning the actual lc0 repository). Meson also requires python and Ninja.
+| Backend | Uso |
+|---|---|
+| BLAS / OpenBLAS | Inferência em CPU. |
+| DNNL / oneDNN | Inferência em CPU com biblioteca Intel oneDNN. |
+| CUDA | GPUs NVIDIA compatíveis. |
+| ONNX Runtime | Execução por provedores ONNX disponíveis na plataforma. |
+| HIP / ROCm | GPUs AMD compatíveis, conforme suporte e configuração. |
+| SYCL | Caminho experimental para hardware e toolchain compatíveis. |
+| Metal | GPUs Apple, em plataformas suportadas. |
 
-Backend support includes (in theory) any CBLAS-compatible library for CPU usage, but OpenBLAS or Intel's DNNL are the main ones. For GPUs, the following are supported: CUDA (with optional cuDNN), HIP/ROCm for AMD GPUs, various flavors of onnxruntime, and Apple's Metal Performance Shaders. There is also experimental SYCL support for AMD and Intel GPUs.
+Nem todos os backends estão disponíveis em todas as plataformas ou workflows deste fork. A presença de suporte no código upstream não significa que exista um binário WMK já compilado para ele.
 
-Finally, lc0 requires a compiler supporting C++20. Minimal versions tested are g++ v10.0, clang v12.0 and Visual Studio 2019 version 16.11.
+---
 
-Given those basics, the OS and backend specific instructions are below.
+## 5. Executar o motor
 
-### Linux
+Depois de compilar, o executável normalmente será `lc0.exe` no Windows. Para iniciar com uma rede compatível:
 
-#### Generic
-
-1. Install backend (also read the detailed instructions in later sections):
-    - If you want to use NVidia graphics cards Install [CUDA](https://developer.nvidia.com/cuda-zone) (and optionally [cuDNN](https://developer.nvidia.com/cudnn)).
-    - If you want to use AMD graphics cards install [ROCm](https://rocm.docs.amd.com/) and build with the HIP backend.
-    - If you want to use Intel graphics cards you can try SYCL.
-    - if you want BLAS install either OpenBLAS or DNNL.
-2. Install ninja build (`ninja-build`), meson, and (optionally) gtest (`libgtest-dev`).
-3. Go to `lc0/`
-4. Run `./build.sh`
-5. `lc0` will be in `lc0/build/release/` directory
-6. Download a [neural network](https://lczero.org/play/networks/bestnets/) in the same directory as the binary (no need to unpack it).
-
-If you want to build with a different compiler, pass the `CC` and `CXX` environment variables:
-```shell
-CC=clang CXX=clang++ ./build.sh
+```powershell
+.\lc0.exe --weights="C:\caminho\para\rede.pb.gz"
 ```
 
-#### Ubuntu 20.04
+O caminho do arquivo de pesos deve apontar para uma rede suportada pela versão do motor.
 
-For Ubuntu 20.04 you need meson, ninja and gcc-10 before performing the steps above. The following should work:
-```shell
-apt-get update
-apt-get -y install git python3-pip gcc-10 g++-10 zlib1g zlib1g-dev
-pip3 install meson
-pip3 install ninja
-CC=gcc-10 CXX=g++-10 INSTALL_PREFIX=~/.local ./build.sh
+Também é possível configurar o caminho dos pesos na interface gráfica que inicia a engine. Não é necessário colocar o arquivo de pesos dentro do repositório de código-fonte.
+
+### Teste básico do executável
+
+```powershell
+.\lc0.exe --help
 ```
 
-Make sure that `~/.local/bin` is in your `PATH` environment variable. You can now type `lc0 --help` and start.
+O teste acima verifica se o programa inicia e apresenta as opções de linha de comando. Ele ainda não comprova que uma rede específica foi carregada corretamente.
 
-### Windows
+### Teste do protocolo UCI
 
-Here are the brief instructions for CUDA/cuDNN, for details and other options see `windows-build.md` and the instructions in the following sections.
+Envie os comandos abaixo ao processo do motor, um por vez:
 
-1. Install Microsoft Visual Studio (2019 version 16.11 or later)
-2. Install [CUDA](https://developer.nvidia.com/cuda-zone)
-3. (Optionally install [cuDNN](https://developer.nvidia.com/cudnn)).
-4. Install Python3 if you didn't install it with Visual Studio.
-5. Install Meson: `pip3 install --upgrade meson`
-6. If `CUDA_PATH` is not set (run the `set` command to see the full list of variables), edit `build.cmd` and set the `CUDA_PATH` with your CUDA directory
-* If you also want cuDNN, set `CUDNN_PATH` with your cuDNN directory (not needed if it is the same with `CUDA_PATH`).
-
-7. Run `build.cmd`. It will ask permission to delete the build directory, then generate MSVS project and pause.
-
-Then either:
-
-8. Hit `Enter` to build it.
-9. Resulting binary will be `build/lc0.exe`
-
-Or.
-
-8. Open generated solution `build/lc0.sln` in Visual Studio and build it yourself.
-
-### Mac
-
-You will need xcode and python3 installed. Then you need to install some required packages through Terminal:
-
-1. Install meson: `pip3 install meson`
-2. Install ninja: `pip3 install ninja`
-
-Now download the lc0 source, if you haven't already done so, following the instructions earlier in the page.
-
-3. Go to the lc0 directory.
-4. Run `./build.sh -Dgtest=false`
-
-The compiled Lc0 will be in `build/release` 
-
-Starting with v0.32.0, we are also offering a pre-compiled version that can be downloaded from the [release page](https://github.com/LeelaChessZero/lc0/releases).
-
-### CUDA
-
-CUDA can be downloaded and installed following the instructions in from <https://developer.nvidia.com/cuda-downloads>. The build in most cases will pick it up with no further action. However if the cuda compiler (`nvcc`) is not found you can call the build like this: `PATH=/usr/local/cuda/bin:$PATH ./build.sh`, replacing the path with the correct one for `nvcc`.
-
-*Note* that CUDA uses the system compiler and stops if it doesn't recognize the version, even if newer. This is more of an issue with new Linux versions, but you can get around with the `nvcc_ccbin` build option to specify a different compiler just for cuda. As an example, adding `-Dnvcc_ccbin=g++-11` to the build command line will use g++-11 with cuda instead of the system compiler.
-
-### ONNX
-
-Lc0 offers several ONNX based backends, namely onnx-cpu, onnx-cuda, onnx-trt, onnx-rocm and on Windows onnx-dml, utilizing the execution providers offered by onnxruntime.
-
-Some Linux systems are starting to offer onnxruntime packages, so after installing this there is a good chance the Lc0 build will pick it up with no further action required. Otherwise you can set the `onnx_libdir` and `onnx_include` build options to point to the onnxruntime libraries and include directories respectively. The same options are used if you unpack a package downloaded from <https://github.com/microsoft/onnxruntime/releases>.
-
-For Windows, we offer pre-compiled packages for onnx-dml and onnx-trt, see the included README for installation instructions.
-
-### SYCL
-
-*Note* that SYCL support is new in v0.32.0 and as such is still considered experimental.
-
-You will need the Intel "oneAPI DPC++/C++ Compiler", "DPC++ Compatibility Tool" and (for an Intel GPU) "oneAPI Math Kernel Library (oneMKL)" or (for an AMD GPU) hipBLAS.
-
-The Intel tools can be found in either the "oneAPI Base Toolkit" or "C++ Essentials" packages that can be downloaded from
-<https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit-download.html>, while hipBLAS can be downloaded from
-<https://rocm.docs.amd.com/projects/hipBLAS/en/latest/>
-
-The compiler for C code is icx and for C++ code is icx on Windows but icpx on Linux.
-
-To build Lc0 with SYCL you need to set the `sycl` build option using `-Dsycl=l0` (that is el zero) for an Intel GPU or `-Dsycl=amd` for (you guessed it) an AMD GPU.
-
-You may also have to set the `dpct_include` option to point to the DPC++ Compatibility Tool includes, the `onemkl_include` similarly for the oneMKL includes, or `hip_libdirs` and `hip_include` to the AMD HIP libraries and includes respectively.
-
-On Linux, a typical session would go like this:
-```shell
-. /opt/intel/oneapi/setvars.sh --include-intel-llvm
-CC=icx CXX=icpx AR=llvm-ar ./build.sh release -Dgtest=false -Dsycl=l0
-```
-The first line is to initialize the build environment and is only needed once per session, while the build line may need modification as described above.
-
-On windows you will have to build using `ninja`, this is provided by Visual Studio if you install the CMake component. We provide a `build-sycl.cmd` script that should build just fine for an Intel GPU. This script has not yet been tested with and AMD GPU, some editing will be required.
-
-You can also install the [oneAPI DPC++/C++ Compiler Runtime](https://www.intel.com/content/www/us/en/developer/articles/tool/compilers-redistributable-libraries-by-version.html) so you can run Lc0 without needing to initialize the build environment every time.
-
-### HIP (ROCm)
-
-The `hip`, `hip-fp16` and `hip-auto` backends run lc0's own CUDA NN-backend kernels (the cuBLAS + custom-kernel path) on AMD GPUs by compiling them with `hipcc`, so AMD users get a first-class ROCm path without the SYCL/DPC++ toolchain. This is distinct from the SYCL backend above (a different toolchain) and from `onnx-rocm` (which runs the network inside onnxruntime rather than lc0's own kernels). cuDNN/MIOpen and the optional CUTLASS fused-MHA are not used; the cuBLAS attention fallback runs in their place.
-
-You will need a [ROCm](https://rocm.docs.amd.com/) installation providing `hipcc` and hipBLAS. Enable the backend with `-Dhip=true`. The target GPU architecture is taken from `-Damd_gfx` (e.g. `-Damd_gfx=gfx90a`); if it is omitted, the first architecture reported by `rocm_agent_enumerator` is used, which needs meson 1.2.0 or newer. There is no default architecture: when nothing can be detected the build stops and asks for an explicit `-Damd_gfx`, rather than guessing an architecture the machine may not have. Use `hip_libdirs` and `hip_include` if the ROCm libraries and headers are not in the default search path. lc0's HIP build links the kernels objects (built by `hipcc`) into a non-LTO host build, so pass `-Db_lto=false`.
-
-A typical session on Linux:
-```shell
-meson setup build-hip -Dhip=true -Damd_gfx=gfx90a \
-  -Dplain_cuda=false -Dcudnn=false -Dcutlass=false -Dnvcc=false \
-  -Dgtest=true -Dblas=true -Db_lto=false \
-  -Dhip_libdirs=/opt/rocm/lib -Dhip_include=/opt/rocm/include
-ninja -C build-hip
-```
-Then select the backend at runtime with `--backend=hip` (or `hip-fp16` for the half-precision path). The HIP backends have been validated on Linux with ROCm on gfx90a (CDNA2) and gfx1100 (RDNA3).
-
-### BLAS
-
-Lc0 can also run (a bit slow) on CPU, using matrix multiplication functions from a BLAS library. By default OpenBLAS is used if available as it seems to offer good performance on a wide range of processors. If your system doesn't offer an OpenBLAS package (e.g. `libopenblas-dev`), or you have a recent processor you can get DNNL from [here](<https://github.com/uxlfoundation/oneDNN/releases/v2.2>). To use DNNL you have to pass `-Ddnnl=true` to the build and specify the directory where it was installed using the `-Ddnnl_dir=` option. For macs, the Accelerate library will be used.
-
-If the "Intel Implicit SPMD Program Compiler" (`ispc`) is [installed](<https://ispc.github.io/downloads.html>), some performance critical functions will use vectorized code for faster execution. 
-
-*Note* that Lc0 is not able to control the number of threads with all BLAS libraries. Some libraries try to exploit cores aggressively, in which case it may be best to leave the threads set to the default (i.e. automatic) setting.
-
-## Getting help
-
-If there is an issue or the above instructions were not clear, you can always ask for help. The fastest way is to ask in the help channel of our [discord chat](http://lc0.org/chat), but you can also open a [github issue](https://github.com/LeelaChessZero/lc0/issues) (after checking the issue hasn't already been reported).
-
-## Python bindings
-
-Python bindings can be built and installed as follows.
-
-```shell
-pip install --user git+https://github.com/LeelaChessZero/lc0.git
+```text
+uci
+isready
+ucinewgame
+position startpos
+go nodes 1
 ```
 
-This will build the package `lczero-bindings` and install it to your Python user install directory.
-All the `lc0` functionality related to position evaluation is now available in the module `lczero.backends`.
-An example interactive session can be found [here](https://github.com/LeelaChessZero/lc0/pull/1261#issuecomment-622951248).
+Respostas esperadas incluem:
 
-## License
+- `uciok` após a inicialização UCI;
+- `readyok` após `isready`;
+- `bestmove ...` após a busca.
 
-Leela Chess is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+O teste com um nó é útil para validar rapidamente a comunicação e, em contextos Maia específicos, pode ser relevante para observar a previsão de jogada sem uma busca profunda. Para análise convencional, use os limites de busca apropriados ao objetivo.
 
-Leela Chess is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-GNU General Public License for more details.
+---
 
-You should have received a copy of the GNU General Public License
-along with Leela Chess.  If not, see <http://www.gnu.org/licenses/>.
+## 6. Utilização com redes Maia
 
-### Additional permission under GNU GPL version 3 section 7
+As redes Maia são modelos treinados para representar padrões de jogada humana em diferentes níveis. O projeto de treinamento e preparação dos dados está em:
 
-_The source files of Lc0 with the exception of the BLAS, OpenCL and SYCL
-backends (all files in the `blas`, `opencl` and `sycl` sub-directories) have
-the following additional permission, as allowed under GNU GPL version 3
-section 7:_
+**[WalneyNF/maia-chess — Treinamento e preparação das redes](https://github.com/WalneyNF/maia-chess)**
 
-If you modify this Program, or any covered work, by linking or
-combining it with NVIDIA Corporation's libraries from the NVIDIA CUDA
-Toolkit and the NVIDIA CUDA Deep Neural Network library (or a
-modified version of those libraries), containing parts covered by the
-terms of the respective license agreement, the licensors of this
-Program grant you additional permission to convey the resulting work.
+O fluxo de utilização é:
 
+1. Preparar e selecionar partidas no projeto de treinamento.
+2. Gerar o dataset de treinamento e validação.
+3. Treinar ou ajustar o modelo no ambiente Maia.
+4. Exportar/converter o resultado para um formato efetivamente suportado pelo LC0, quando necessário.
+5. Abrir o LC0 e apontar para o arquivo de pesos compatível.
+6. Testar a rede em uma GUI UCI e comparar os resultados.
+
+A rede Maia não é compilada dentro do executável. O LC0 é o mecanismo de execução; os pesos são carregados separadamente.
+
+O nome ou rating de um modelo, como Maia 1100, identifica seu alvo/treinamento, não garante um Elo idêntico em toda GUI, controle de tempo ou conjunto de partidas.
+
+---
+
+## 7. Integração com Arena 3.5 e WMK Chess Studio
+
+O LC0 deve funcionar como uma engine externa por meio do protocolo UCI.
+
+Na GUI:
+
+1. Cadastre o executável `lc0.exe`.
+2. Selecione o diretório de trabalho, quando necessário.
+3. Configure os parâmetros de inicialização, incluindo o caminho dos pesos.
+4. Inicie a engine e verifique se a GUI recebe a identificação UCI.
+5. Faça uma partida de teste e confirme que a engine retorna jogadas.
+
+O objetivo de integração é permitir que o WMK Chess Studio gerencie o LC0 como um motor UCI, sem incorporar o código do treinamento Maia ao processo do motor.
+
+---
+
+## 8. Estrutura conceitual do ecossistema
+
+| Componente | Responsabilidade |
+|---|---|
+| Maia Chess Database & Training Studio | Biblioteca PGN, SQLite, pesquisa, filtros e seleção de partidas. |
+| WalneyNF/maia-chess | Pipeline Maia, preparação de dados e experimentos de treinamento. |
+| WalneyNF/lc0 | Código-fonte, compilação e execução do motor neural. |
+| WMK Chess Studio | Interface de gerenciamento de engines, partidas, análise e integração UCI. |
+| Arena 3.5 | Ambiente externo de referência para testes de compatibilidade UCI. |
+
+Esses componentes podem trocar arquivos e configurações, mas permanecem projetos separados. Cada repositório deve manter seu próprio histórico, dependências, documentação e processo de build.
+
+---
+
+## 9. Diagnóstico de problemas
+
+Ao relatar falhas de compilação ou execução, inclua:
+
+- Sistema operacional e arquitetura.
+- Commit/branch utilizado.
+- Backend selecionado.
+- Versões de Visual Studio, Python, Meson e Ninja.
+- Log completo da etapa que falhou.
+- Comando de build executado.
+- Se o erro ocorreu na configuração Meson, compilação Ninja, linkedição ou inicialização do motor.
+
+Para problemas no carregamento da rede, informe também o formato e a origem do arquivo de pesos, além da mensagem de erro completa.
+
+Não remova diretórios de build ou dependências antes de guardar os logs da falha. Isso facilita reproduzir e corrigir o problema.
+
+## 10. Referências
+
+- [Fork WMK — lc0](https://github.com/WalneyNF/lc0)
+- [Fork WMK — maia-chess](https://github.com/WalneyNF/maia-chess)
+- [Projeto original LCZero](https://github.com/LeelaChessZero/lc0)
+- [Site oficial LCZero](https://lczero.org/)
+- [Documentação de desenvolvimento LCZero](https://lczero.org/dev/)
+- [GitHub Actions](https://docs.github.com/pt/actions)
+
+## 11. Licença
+
+O projeto LC0 é distribuído sob a **GNU General Public License versão 3 ou, a critério do usuário, qualquer versão posterior (GPL-3.0-or-later)**, com permissões adicionais descritas nos arquivos de origem aplicáveis.
+
+Este fork deriva do projeto Leela Chess Zero. Preserve os avisos de copyright e licença dos arquivos originais e consulte o arquivo `LICENSE` antes de redistribuir modificações ou binários. Bibliotecas e backends de terceiros podem possuir licenças próprias.
+
+---
+
+**WMK — Walney Moreira Klein**
+
+Este repositório cuida do motor. O treinamento das redes permanece no fork separado `WalneyNF/maia-chess`.
